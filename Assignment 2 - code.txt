@@ -1,0 +1,53 @@
+import json
+
+import boto3
+from datetime import datetime, timezone, timedelta
+
+def lambda_handler(event, context):
+    """
+    Deletes objects older than 30 days from a specified S3 bucket
+    """
+
+    # -------- CONFIGURATION --------
+    BUCKET_NAME = "rajesh-pixelwave-assets"
+    DAYS_OLD = 30
+    # --------------------------------
+
+    s3 = boto3.client('s3')
+
+    deleted_objects = []
+    retained_objects = []
+    current_time = datetime.now(timezone.utc)
+    cutoff_time = current_time - timedelta(days=DAYS_OLD)
+
+    print(f"Current time: {current_time}")
+    print(f"Deleting objects older than: {cutoff_time}")
+
+    response = s3.list_objects_v2(Bucket=BUCKET_NAME)
+
+    if 'Contents' not in response:
+        print("Bucket is empty. Nothing to delete.")
+        return
+
+    for obj in response['Contents']:
+        object_key = obj['Key']
+        last_modified = obj['LastModified']
+
+        if last_modified < cutoff_time:
+            s3.delete_object(Bucket=BUCKET_NAME, Key=object_key)
+            deleted_objects.append(object_key)
+            print(f"Deleted: {object_key}")
+        else:
+            retained_objects.append(object_key)
+            print(f"Retained: {object_key}")
+
+    print(f"Total deleted objects: {len(deleted_objects)}")
+
+    return {
+        'statusCode': 200,
+        'body': {
+            'deleted_objects': deleted_objects,
+            'delted_count': len(deleted_objects),
+            'retained_count': len(retained_objects)
+        }
+    }

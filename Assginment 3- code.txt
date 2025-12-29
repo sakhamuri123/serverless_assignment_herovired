@@ -1,0 +1,54 @@
+import json
+
+import boto3
+from botocore.exceptions import ClientError
+
+def lambda_handler(event, context):
+    """
+    Detects S3 buckets without server-side encryption enabled
+    """
+
+    s3 = boto3.client('s3')
+
+    unencrypted_buckets = []
+
+    # Step 1: List all buckets
+    response = s3.list_buckets()
+    buckets = response.get('Buckets', [])
+
+    print(f"Total buckets found: {len(buckets)}")
+
+    for bucket in buckets:
+        bucket_name = bucket['Name']
+
+        try:
+            # Step 2: Check encryption configuration
+            enc_response = s3.get_bucket_encryption(Bucket=bucket_name)
+
+            rules = enc_response.get('ServerSideEncryptionConfiguration', {}).get('Rules', [])
+
+            if rules:
+                encryption_type = rules[0]['ApplyServerSideEncryptionByDefault']['SSEAlgorithm']
+                print(f"[COMPLIANT] Bucket '{bucket_name}' uses encryption: {encryption_type}")
+            else:
+                print(f"[NON-COMPLIANT] Bucket '{bucket_name}' has no encryption rules")
+                unencrypted_buckets.append(bucket_name)
+
+        except ClientError as e:
+            error_code = e.response['Error']['Code']
+
+            if error_code == 'ServerSideEncryptionConfigurationNotFoundError':
+                print(f"[NON-COMPLIANT] Bucket '{bucket_name}' has NO server-side encryption")
+                unencrypted_buckets.append(bucket_name)
+            else:
+                print(f"[ERROR] Could not evaluate bucket '{bucket_name}': {e}")
+
+    print(f"Total unencrypted buckets: {len(unencrypted_buckets)}")
+
+    return {
+        'statusCode': 200,
+        'body': {
+            'unencrypted_buckets': unencrypted_buckets,
+            'count': len(unencrypted_buckets)
+        }
+    }

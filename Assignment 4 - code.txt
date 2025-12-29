@@ -1,0 +1,79 @@
+import json
+
+import boto3
+from datetime import datetime, timezone, timedelta
+
+def lambda_handler(event, context):
+    """
+    1. Create snapshot for a specific EBS volume
+    2. Delete snapshots older than 30 days
+    """
+
+    # ---------- CONFIGURATION ----------
+    VOLUME_ID = "vol-06cddd24905c34eaf"   # Replace with your volume ID
+    RETENTION_DAYS = 30
+    SNAPSHOT_TAG_KEY = "CreatedBy"
+    SNAPSHOT_TAG_VALUE = "LambdaEBSBackup"
+    # -----------------------------------
+
+    ec2 = boto3.client('ec2')
+
+    # ---------- CREATE SNAPSHOT ----------
+    snapshot_response = ec2.create_snapshot(
+        VolumeId=VOLUME_ID,
+        Description=f"Automated snapshot for {VOLUME_ID} created on {datetime.now(timezone.utc)}",
+        TagSpecifications=[
+            {
+                'ResourceType': 'snapshot',
+                'Tags': [
+                    {'Key': SNAPSHOT_TAG_KEY, 'Value': SNAPSHOT_TAG_VALUE},
+                    {'Key': 'VolumeId', 'Value': VOLUME_ID}
+                ]
+            }
+        ]
+    )
+
+    snapshot_id = snapshot_response['SnapshotId']
+    print(f"Created snapshot: {snapshot_id}")
+
+    # ---------- CLEANUP OLD SNAPSHOTS ----------
+    cutoff_time = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+
+    snapshots = ec2.describe_snapshots(
+        OwnerIds=['self'],
+        Filters=[
+            {
+                'Name': f'tag:{SNAPSHOT_TAG_KEY}',
+                'Values': [SNAPSHOT_TAG_VALUE]
+            },
+            {
+                'Name': 'volume-id',
+                'Values': [VOLUME_ID]
+            }
+        ]
+    )
+
+    deleted_snapshots = []
+
+    for snapshot in snapshots['Snapshots']:
+        start_time = snapshot['StartTime']
+        snap_id = snapshot['SnapshotId']
+
+        if start_time < cutoff_time:
+            ec2.delete_snapshot(SnapshotId=snap_id)
+            deleted_snapshots.append(snap_id)
+            print(f"Deleted old snapshot: {snap_id}")
+        else:
+            print(f"Retained snapshot: {snap_id}")
+
+    print(f"Total deleted snapshots: {len(deleted_snapshots)}")
+
+    return {
+        'statusCode': 200,
+        'body': {
+            'created_snapshot': snapshot_id,
+            'deleted_snapshots': deleted_snapshots,
+            'deleted_count': len(deleted_snapshots)
+        }
+    }
+
